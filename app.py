@@ -1,6 +1,6 @@
 # ============================================================
 #  WEB APP: DEMO DỰ ĐOÁN CẢM XÚC SINH VIÊN
-#  Model: KNN + Sentence Embeddings (tốt nhất)
+#  Model: XGBoost + SMOTE (Cải tiến)
 #  Framework: Flask
 # ============================================================
 
@@ -14,7 +14,7 @@ app = Flask(__name__)
 
 # ── LOAD MODEL & EMBEDDING ───────────────────────────────────
 print("⏳ Đang tải model...")
-knn_model = pickle.load(open("outputs/models/knn_KNN_Embeddings.pkl", "rb"))
+xgb_model = pickle.load(open("outputs/models/xgb_XGB_SMOTE.pkl", "rb"))
 sbert     = SentenceTransformer('keepitreal/vietnamese-sbert')
 print("✅ Sẵn sàng!")
 
@@ -22,9 +22,9 @@ LABEL_MAP = {0: 'Negative', 1: 'Neutral', 2: 'Positive'}
 LABEL_VI  = {0: 'Tiêu cực', 1: 'Trung lập', 2: 'Tích cực'}
 LABEL_EMO = {0: '😞',       1: '😐',        2: '😊'}
 LABEL_COLOR = {
-    0: '#e74c3c',   # đỏ
-    1: '#f39c12',   # vàng
-    2: '#2ecc71',   # xanh
+    0: '#e74c3c',
+    1: '#f39c12',
+    2: '#2ecc71',
 }
 
 # ── HÀM TIỀN XỬ LÝ ──────────────────────────────────────────
@@ -44,15 +44,10 @@ def predict(text: str):
     cleaned   = clean_basic(text)
     embedding = sbert.encode([cleaned], convert_to_numpy=True)
 
-    # Xác suất từng lớp (dùng khoảng cách đến k hàng xóm)
-    distances, indices = knn_model.kneighbors(embedding, n_neighbors=7)
-    neighbor_labels    = knn_model._y[indices[0]]
-
-    # Tính % từng lớp dựa trên vote của 7 hàng xóm
-    votes = np.bincount(neighbor_labels, minlength=3)
-    probs = votes / votes.sum()
-
+    # XGBoost trả về xác suất trực tiếp qua predict_proba
+    probs      = xgb_model.predict_proba(embedding)[0]
     pred_label = int(np.argmax(probs))
+
     return {
         'label_en'   : LABEL_MAP[pred_label],
         'label_vi'   : LABEL_VI[pred_label],
@@ -118,18 +113,16 @@ HTML = """
 
     .badge {
       display: inline-block;
-      background: rgba(100,200,100,0.2);
-      border: 1px solid rgba(100,200,100,0.4);
-      color: #6dc96d;
+      background: rgba(230,126,34,0.2);
+      border: 1px solid rgba(230,126,34,0.5);
+      color: #e67e22;
       padding: 4px 14px;
       border-radius: 20px;
       font-size: 0.78rem;
       margin-top: 8px;
     }
 
-    .input-area {
-      margin-bottom: 20px;
-    }
+    .input-area { margin-bottom: 20px; }
 
     textarea {
       width: 100%;
@@ -167,7 +160,7 @@ HTML = """
     }
 
     #btn-predict {
-      background: linear-gradient(135deg, #667eea, #764ba2);
+      background: linear-gradient(135deg, #e67e22, #d35400);
       color: #fff;
     }
 
@@ -183,7 +176,6 @@ HTML = """
 
     #btn-clear:hover { background: rgba(255,255,255,0.15); }
 
-    /* Kết quả */
     #result { display: none; margin-top: 28px; }
 
     .result-card {
@@ -225,7 +217,6 @@ HTML = """
     .confidence-badge .pct {
       font-size: 2rem;
       font-weight: 700;
-      color: #fff;
     }
 
     .confidence-badge .lbl {
@@ -233,7 +224,6 @@ HTML = """
       color: rgba(255,255,255,0.5);
     }
 
-    /* Thanh xác suất */
     .prob-section h4 {
       color: rgba(255,255,255,0.7);
       font-size: 0.85rem;
@@ -279,7 +269,6 @@ HTML = """
       flex-shrink: 0;
     }
 
-    /* Câu đã xử lý */
     .cleaned-text {
       margin-top: 20px;
       padding: 12px 16px;
@@ -300,7 +289,35 @@ HTML = """
       font-style: italic;
     }
 
-    /* Lịch sử */
+    /* So sánh model cũ/mới */
+    .improve-banner {
+      margin-top: 16px;
+      padding: 10px 16px;
+      background: rgba(230,126,34,0.1);
+      border: 1px solid rgba(230,126,34,0.3);
+      border-radius: 10px;
+      display: flex;
+      gap: 16px;
+      justify-content: center;
+      flex-wrap: wrap;
+    }
+
+    .improve-item {
+      text-align: center;
+      font-size: 0.8rem;
+    }
+
+    .improve-item .i-val {
+      color: #e67e22;
+      font-weight: 700;
+      font-size: 0.9rem;
+    }
+
+    .improve-item .i-key {
+      color: rgba(255,255,255,0.4);
+      font-size: 0.72rem;
+    }
+
     #history { margin-top: 28px; }
 
     #history h4 {
@@ -341,7 +358,6 @@ HTML = """
       border-radius: 20px;
     }
 
-    /* Loading */
     .loading {
       display: flex;
       align-items: center;
@@ -354,17 +370,14 @@ HTML = """
     .spinner {
       width: 22px; height: 22px;
       border: 3px solid rgba(255,255,255,0.15);
-      border-top-color: #667eea;
+      border-top-color: #e67e22;
       border-radius: 50%;
       animation: spin 0.8s linear infinite;
     }
 
     @keyframes spin { to { transform: rotate(360deg); } }
 
-    /* Ví dụ gợi ý */
-    .examples {
-      margin-top: 16px;
-    }
+    .examples { margin-top: 16px; }
 
     .examples p {
       color: rgba(255,255,255,0.4);
@@ -389,16 +402,14 @@ HTML = """
       transition: all 0.2s;
     }
 
-    .chip:hover {
-      background: rgba(255,255,255,0.12);
-      color: #fff;
-    }
+    .chip:hover { background: rgba(255,255,255,0.12); color: #fff; }
 
     .model-info {
       display: flex;
       gap: 12px;
       margin-top: 16px;
       flex-wrap: wrap;
+      justify-content: center;
     }
 
     .info-chip {
@@ -420,6 +431,8 @@ HTML = """
       font-size: 0.72rem;
       margin-top: 2px;
     }
+
+    .info-chip.highlight .val { color: #e67e22; }
   </style>
 </head>
 <body>
@@ -429,19 +442,23 @@ HTML = """
   <div class="header">
     <h1>🎓 Phân tích cảm xúc phản hồi sinh viên</h1>
     <p>UIT-VSFC · Vietnamese Students Feedback Classification</p>
-    <div class="badge">✅ Model: KNN + Sentence Embeddings</div>
+    <div class="badge">⚡ Model: XGBoost + SMOTE (Đã cải tiến)</div>
 
     <div class="model-info">
-      <div class="info-chip">
-        <div class="val">85.88%</div>
+      <div class="info-chip highlight">
+        <div class="val">89.58%</div>
         <div class="key">Accuracy</div>
       </div>
-      <div class="info-chip">
-        <div class="val">64.42%</div>
+      <div class="info-chip highlight">
+        <div class="val">74.73%</div>
         <div class="key">F1-macro</div>
       </div>
+      <div class="info-chip highlight">
+        <div class="val">41.13%</div>
+        <div class="key">F1-Neutral</div>
+      </div>
       <div class="info-chip">
-        <div class="val">KNN (k=7)</div>
+        <div class="val">XGBoost</div>
         <div class="key">Thuật toán</div>
       </div>
       <div class="info-chip">
@@ -449,8 +466,8 @@ HTML = """
         <div class="key">Embedding</div>
       </div>
       <div class="info-chip">
-        <div class="val">11,425</div>
-        <div class="key">Mẫu train</div>
+        <div class="val">16,929</div>
+        <div class="key">Mẫu train (SMOTE)</div>
       </div>
     </div>
   </div>
@@ -469,6 +486,8 @@ Ví dụ: Thầy giảng rất hay và dễ hiểu, em rất thích môn này!">
         <span class="chip" onclick="setExample(this)">Môn học bình thường không có gì đặc biệt</span>
         <span class="chip" onclick="setExample(this)">Cô giải thích rõ ràng, dễ theo dõi</span>
         <span class="chip" onclick="setExample(this)">Thầy hay đến muộn và dạy qua loa</span>
+        <span class="chip" onclick="setExample(this)">bài tập được giao vào cuối mỗi buổi học</span>
+        <span class="chip" onclick="setExample(this)">môn học kéo dài trong mười lăm tuần</span>
       </div>
     </div>
 
@@ -567,13 +586,32 @@ Ví dụ: Thầy giảng rất hay và dễ hiểu, em rất thích môn này!">
         </div>
 
         <div class="prob-section">
-          <h4>📊 Phân phối xác suất (từ ${7} hàng xóm KNN)</h4>
+          <h4>📊 Phân phối xác suất — XGBoost predict_proba</h4>
           ${probsHTML}
         </div>
 
         <div class="cleaned-text">
           <span>🔧 Câu sau tiền xử lý:</span>
           <p>"${data.cleaned}"</p>
+        </div>
+
+        <div class="improve-banner">
+          <div class="improve-item">
+            <div class="i-val">KNN → XGBoost</div>
+            <div class="i-key">Thuật toán</div>
+          </div>
+          <div class="improve-item">
+            <div class="i-val">64.42% → 74.73%</div>
+            <div class="i-key">F1-macro (+10.31%)</div>
+          </div>
+          <div class="improve-item">
+            <div class="i-val">17.17% → 41.13%</div>
+            <div class="i-key">F1-Neutral (+23.96%)</div>
+          </div>
+          <div class="improve-item">
+            <div class="i-val">85.88% → 89.58%</div>
+            <div class="i-key">Accuracy (+3.70%)</div>
+          </div>
         </div>
       </div>`;
   }
@@ -608,7 +646,6 @@ Ví dụ: Thầy giảng rất hay và dễ hiểu, em rất thích môn này!">
     document.getElementById('result').style.display = 'none';
   }
 
-  // Ctrl+Enter để predict
   document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('input-text').addEventListener('keydown', e => {
       if (e.ctrlKey && e.key === 'Enter') predict();
@@ -634,7 +671,7 @@ def predict_api():
 
 if __name__ == '__main__':
     print("\n" + "=" * 50)
-    print("  🌐 WEB APP ĐANG CHẠY!")
-    print("  👉 Mở trình duyệt: http://127.0.0.1:5000")
+    print("  WEB APP ĐANG CHẠY!")
+    print("  Mở trình duyệt: http://127.0.0.1:5000")
     print("=" * 50 + "\n")
     app.run(debug=False, port=5000)
